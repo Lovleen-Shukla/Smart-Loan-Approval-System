@@ -14,11 +14,12 @@ class LoanApprovalModel:
         model_path = os.path.join(os.getcwd(), "models")
         
         # Load pre-trained models
-        # Note: Ensure scikit-learn version is 1.7.2 in your environment
         try:
             self.clf = joblib.load(os.path.join(model_path, "stage_1_rf_classifier_pipeline.pkl"))
             self.reg = joblib.load(os.path.join(model_path, "stage_2_rf_regression_pipeline.pkl"))
             print("✅ Models loaded successfully.")
+            print(f"DEBUG: Classifier Features: {list(self.clf.feature_names_in_)}")
+            print(f"DEBUG: Regressor Features: {list(self.reg.feature_names_in_)}")
         except Exception as e:
             print(f"❌ Error loading models: {e}")
 
@@ -27,44 +28,41 @@ class LoanApprovalModel:
         # Convert incoming dictionary to a DataFrame
         applicant_df = pd.DataFrame([applicant_data])
         
-        # Ensure the column order matches exactly what the model was trained on
-        applicant_df = applicant_df[self.clf.feature_names_in_]
+        # --- STAGE 1: CLASSIFICATION ---
+        # Ensure we only use features the classifier was trained on (includes loan_amount)
+        clf_features = self.clf.feature_names_in_
+        applicant_df_clf = applicant_df[clf_features]
         
-        # Stage 1: Classification (Logic: 1 = Approved, 0 = Rejected)
-        approved = int(self.clf.predict(applicant_df)[0])
+        approved = int(self.clf.predict(applicant_df_clf)[0])
         
-        # Debugging: Print probability to terminal to see how 'sure' the model is
-        probs = self.clf.predict_proba(applicant_df)[0]
+        # Debugging: Print probability to terminal
+        probs = self.clf.predict_proba(applicant_df_clf)[0]
         print(f"--- DEBUG: Stage 1 Probability [Rejected, Approved] = {probs} ---")
         
         result = {"loan_status": approved}
         
-        # Stage 2: Regression (Predict recommended amount only if approved)
+        # --- STAGE 2: REGRESSION ---
+        # Predict recommended amount only if approved
         if approved == 1:
             try:
+                # Prepare data for regression
                 applicant_df_reg = applicant_df.copy()
                 
-                # We attempt to use the string label first. 
-                # If your OneHotEncoder was trained on 'Approved'/'Rejected' strings, this works.
-                applicant_df_reg['loan_status'] = 'Approved' 
+                # Add the required loan_status column (as numeric 1 for 'Approved')
+                applicant_df_reg['loan_status'] = 1 
                 
-                # Check for feature mismatch before predicting
-                applicant_df_reg = applicant_df_reg[self.reg.feature_names_in_]
+                # IMPORTANT: Filter and reorder columns for the regressor 
+                # (This will automatically drop 'loan_amount' which Stage 2 does not use)
+                reg_features = self.reg.feature_names_in_
+                applicant_df_reg = applicant_df_reg[reg_features]
                 
                 predicted_amount = float(self.reg.predict(applicant_df_reg)[0])
                 result["regression_prediction"] = predicted_amount
                 
             except Exception as reg_error:
-                # If the string label causes a TypeError (like 'isnan'), 
-                # we fallback to a numeric representation (1).
-                print(f"--- DEBUG: Regression string attempt failed, trying numeric: {reg_error} ---")
-                try:
-                    applicant_df_reg['loan_status'] = 1
-                    predicted_amount = float(self.reg.predict(applicant_df_reg)[0])
-                    result["regression_prediction"] = predicted_amount
-                except Exception as fallback_error:
-                    print(f"❌ Regression Stage Failed: {fallback_error}")
-                    result["regression_prediction"] = None
+                print(f"❌ Regression Stage Failed: {reg_error}")
+                traceback.print_exc() 
+                result["regression_prediction"] = None
         else:
             result["regression_prediction"] = None
                 
@@ -98,7 +96,6 @@ def handle_prediction():
         return jsonify(result)
         
     except Exception as e:
-        # Prints full crash details to the terminal for debugging
         print("!!! BACKEND CRASH !!!")
         traceback.print_exc() 
         return jsonify({"error": str(e)}), 500
@@ -108,7 +105,5 @@ def health():
     return jsonify({"status": "healthy"})
 
 if __name__ == '__main__':
-    # Use environment variable for port (required by Render)
     port = int(os.environ.get("PORT", 5000))
-    # '0.0.0.0' allows the server to be accessible externally
     app.run(host='0.0.0.0', port=port)

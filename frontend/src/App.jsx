@@ -55,35 +55,35 @@ const App = () => {
   };
 
   // INTEGRATED LOGIC: Talking to your Flask Backend
-  const handleSubmit = async (e) => {
-    if (!validateForm()) {
-      return;
-    }
+// 1. Create a variable for your API URL (better to use .env)
+const API_URL = process.env.REACT_APP_API_URL || 'https://smart-loan-approval-api.onrender.com';
 
-    setLoading(true);
+const handleSubmit = async (e) => {
+  if (!validateForm()) return;
+  setLoading(true);
+  
+  try {
+    const response = await fetch(`${API_URL}/api/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(formData)
+    });
     
-    try {
-      const response = await fetch('http://localhost:5000/api/predict', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(formData)
-      });
-      
-      if (!response.ok) {
-        throw new Error('Server responded with an error');
-      }
-
-      const prediction = await response.json();
-      setResult(prediction);
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Failed to get prediction from the ML model. Ensure Flask is running on port 5000.');
-    } finally {
-      setLoading(false);
+    if (!response.ok) {
+      // This helps you see if it's a 404 (wrong URL) or 500 (server crash)
+      throw new Error(`Server Error: ${response.status}`);
     }
-  };
+
+    const prediction = await response.json();
+    setResult(prediction);
+  } catch (error) {
+    console.error('Detailed Error:', error);
+    // Updated alert to show the ACTUAL error
+    alert(`Connection Failed: ${error.message}. Check if the backend is awake on Render.`);
+  } finally {
+    setLoading(false);
+  }
+};
 
   const formatCurrency = (value) => {
     return new Intl.NumberFormat('en-IN', {
